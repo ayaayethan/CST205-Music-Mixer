@@ -27,6 +27,8 @@ from PySide6.QtWidgets import (
 
 from __feature__ import snake_case, true_property
 
+STYLE_PATH = Path(__file__).with_name('style.qss')
+
 class SeparationWorker(QObject):
     finished = Signal(dict)
     failed = Signal(str)
@@ -324,126 +326,9 @@ class MixerWindow(QMainWindow):
         self.set_mixer_content_visible(False)
         self.set_central_widget(central_widget)
 
-        self.style_sheet = """
-            QWidget#app {
-                background: #111419;
-                color: #eef0f4;
-                font-family: "Avenir Next", "Helvetica Neue", sans-serif;
-            }
-            QLabel#title {
-                color: #f5f6f8;
-                font-size: 26px;
-                font-weight: 800;
-                letter-spacing: 2px;
-            }
-            QLabel#subtitle, QLabel#mutedText, QLabel#footer {
-                color: #8d929c;
-                font-size: 13px;
-            }
-            QLabel#brand {
-                color: #72d6bd;
-                font-size: 12px;
-                font-weight: 700;
-                letter-spacing: 1px;
-            }
-            QFrame#card {
-                background: #191d24;
-                border: 1px solid #292e37;
-                border-radius: 12px;
-            }
-            QLabel#sectionHeading {
-                color: #9da3ad;
-                font-size: 11px;
-                font-weight: 700;
-                letter-spacing: 1.4px;
-            }
-            QLabel#trackLabel {
-                color: #e8ebef;
-                font-size: 14px;
-            }
-            QFrame#stemRow {
-                background: #20252d;
-                border-radius: 8px;
-            }
-            QScrollArea#stemsScroll {
-                background: #191d24;
-            }
-            QProgressBar#separationProgress {
-                background: #282e37;
-                border: none;
-                border-radius: 3px;
-            }
-            QProgressBar#separationProgress::chunk {
-                background: #72d6bd;
-                border-radius: 3px;
-            }
-            QLabel#stemName {
-                font-size: 16px;
-                font-weight: 700;
-            }
-            QLabel#volumeLabel {
-                color: #eef0f4;
-                font-size: 14px;
-            }
-            QSlider::groove:horizontal {
-                height: 5px;
-                background: #3a404a;
-                border-radius: 2px;
-            }
-            QSlider::sub-page:horizontal {
-                background: #72d6bd;
-                border-radius: 2px;
-            }
-            QSlider::handle:horizontal {
-                width: 14px;
-                margin: -5px 0;
-                background: #f4f6f7;
-                border: 2px solid #72d6bd;
-                border-radius: 7px;
-            }
-            QPushButton {
-                background: #282e37;
-                color: #eef0f4;
-                border: 1px solid #383f4a;
-                padding: 9px 14px;
-                border-radius: 7px;
-                font-size: 12px;
-                font-weight: 700;
-            }
-            QPushButton:hover {
-                background: #333a45;
-            }
-            QPushButton#primaryButton {
-                background: #72d6bd;
-                color: #101714;
-                border: none;
-            }
-            QPushButton#primaryButton:hover {
-                background: #8be2cc;
-            }
-            QPushButton#secondaryButton {
-                background: #282e37;
-                color: #d7dbe2;
-                border: 1px solid #383f4a;
-            }
-            QPushButton#secondaryButton:hover {
-                background: #333a45;
-            }
-            QPushButton:checked {
-                background: #583b40;
-                color: #ffb7b0;
-                border: 1px solid #80545a;
-            }
-            QLabel#notice {
-                color: #a7adba;
-                background: #191d24;
-                border-left: 3px solid #72d6bd;
-                padding: 11px 14px;
-                font-size: 12px;
-            }
-            """
+        self.style_sheet = STYLE_PATH.read_text(encoding='utf-8')
 
-    
+
     def choose_track(self) -> None:
         file_path, _ = QFileDialog.get_open_file_name(
             self,
