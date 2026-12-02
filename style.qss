@@ -4,20 +4,30 @@ QWidget#app {
     font-family: "Avenir Next", "Helvetica Neue", sans-serif;
 }
 QLabel#title {
-    color: #f5f6f8;
+    color: #6c727b;
     font-size: 26px;
     font-weight: 800;
-    letter-spacing: 2px;
+    letter-spacing: 0.5px;
 }
 QLabel#subtitle, QLabel#mutedText, QLabel#footer {
     color: #8d929c;
     font-size: 13px;
 }
-QLabel#brand {
+QLabel#trackIcon {
+    background: #222833;
+    border: 1px solid #2d333d;
+    border-radius: 9px;
     color: #72d6bd;
+    font-size: 20px;
+}
+QLabel#statusPill {
+    background: #16271f;
+    color: #72d6bd;
+    border: 1px solid #273a30;
+    border-radius: 13px;
+    padding: 5px 14px;
     font-size: 12px;
     font-weight: 700;
-    letter-spacing: 1px;
 }
 QFrame#card {
     background: #191d24;
@@ -31,15 +41,17 @@ QLabel#sectionHeading {
     letter-spacing: 1.4px;
 }
 QLabel#trackLabel {
-    color: #e8ebef;
-    font-size: 14px;
+    color: #f2f4f7;
+    font-size: 15px;
+    font-weight: 700;
 }
 QFrame#stemRow {
     background: #20252d;
     border-radius: 8px;
 }
-QScrollArea#stemsScroll {
-    background: #191d24;
+QScrollArea#pageScroll, QScrollArea#pageScroll > QWidget > QWidget {
+    background: #111419;
+    border: none;
 }
 QProgressBar#separationProgress {
     background: #282e37;
@@ -51,7 +63,8 @@ QProgressBar#separationProgress::chunk {
     border-radius: 3px;
 }
 QLabel#stemName {
-    font-size: 16px;
+    color: #eef0f4;
+    font-size: 15px;
     font-weight: 700;
 }
 QLabel#volumeLabel {
@@ -107,10 +120,48 @@ QPushButton:checked {
     color: #ffb7b0;
     border: 1px solid #80545a;
 }
-QLabel#notice {
-    color: #a7adba;
-    background: #191d24;
-    border-left: 3px solid #72d6bd;
-    padding: 11px 14px;
-    font-size: 12px;
+QPushButton#stemButton, QPushButton#soloButton {
+    background: #222833;
+    color: #aab0ba;
+    border: 1px solid #343b45;
+    padding: 0;
+    font-size: 13px;
+}
+QPushButton#stemButton:hover, QPushButton#soloButton:hover {
+    background: #2b323c;
+}
+QPushButton#stemButton:checked {
+    background: #eef0f4;
+    color: #101418;
+    border: 1px solid #eef0f4;
+}
+QPushButton#soloButton:checked {
+    background: #72d6bd;
+    color: #101714;
+    border: 1px solid #72d6bd;
+}
+QPushButton#playButton {
+    background: #72d6bd;
+    border: none;
+    border-radius: 24px;
+}
+QPushButton#playButton:hover {
+    background: #8be2cc;
+}
+QPushButton#playButton:disabled {
+    background: #2b3a36;
+}
+QPushButton#linkButton {
+    background: transparent;
+    color: #9da3ad;
+    border: none;
+    padding: 4px 6px;
+    font-weight: 600;
+}
+QPushButton#linkButton:hover {
+    color: #d7dbe2;
+    background: transparent;
+}
+QSlider#masterSlider::groove:horizontal {
+    height: 4px;
 }
