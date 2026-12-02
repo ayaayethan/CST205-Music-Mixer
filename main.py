@@ -23,6 +23,9 @@ from PySide6.QtWidgets import (
     QStyle,
     QVBoxLayout,
     QWidget,
+    QSizePolicy,
+    QAbstractScrollArea,
+    QLayout
 )
 
 from __feature__ import snake_case, true_property
@@ -120,8 +123,8 @@ class MixerWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.title = "Stem Mixer"
-        self.minimum_size = QSize(800, 650)
-        self.resize(960, 900)
+        self.minimum_size = QSize(800, 0)
+        self.resize(900, 650)
         self.track_path: Path | None = None
         self.stem_paths: dict[str, str] = {}
         self.output_dir = Path(tempfile.mkdtemp(prefix="stem-mixer-"))
@@ -144,6 +147,7 @@ class MixerWindow(QMainWindow):
         layout = QVBoxLayout(central_widget)
         layout.content_margins = (36, 30, 36, 24)
         layout.spacing = 22
+        layout.size_constraint = QLayout.SizeConstraint.SetMinimumSize
 
         header = QHBoxLayout()
         title_block = QVBoxLayout()
@@ -154,8 +158,6 @@ class MixerWindow(QMainWindow):
         title_block.add_widget(title)
         title_block.add_widget(subtitle)
 
-        brand = QLabel("MIX / 01")
-        brand.object_name = "brand"
         header.add_layout(title_block)
         header.add_stretch()
         self.back_button = QPushButton("Back to upload")
@@ -164,7 +166,6 @@ class MixerWindow(QMainWindow):
         self.back_button.clicked.connect(self.reset_to_upload)
         self.back_button.hide()
         header.add_widget(self.back_button)
-        header.add_widget(brand, alignment=Qt.AlignmentFlag.AlignTop)
         layout.add_layout(header)
 
         source_card = QFrame()
@@ -172,6 +173,7 @@ class MixerWindow(QMainWindow):
         source_layout = QVBoxLayout(source_card)
         source_layout.content_margins = (22, 18, 22, 18)
         source_layout.spacing = 14
+        source_card.size_policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         source_heading = QLabel("SOURCE TRACK")
         source_heading.objecct_name = "sectionHeading"
@@ -243,13 +245,15 @@ class MixerWindow(QMainWindow):
         self.stems_scroll.object_name = "stemsScroll"
         self.stems_scroll.widget_resizable = True
         self.stems_scroll.frame_shape = QFrame.Shape.NoFrame
-        self.stems_scroll.minimum_height = 200
         self.stems_scroll.set_widget(stems_card)
-        layout.add_widget(self.stems_scroll, 1)
+        self.stems_scroll.widget_resizable = True
+        self.stems_scroll.size_adjust_policy = (QAbstractScrollArea.SizeAdjustPolicy.AdjustToContents)
+        layout.add_widget(self.stems_scroll)
 
         self.notice = QLabel("Choose a track, separate its stems, then adjust the mix.")
         self.notice.object_name = "notice"
         self.notice.word_wrap = True
+        self.notice.size_policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         layout.add_widget(self.notice)
 
         self.footer = QLabel("Upload a track to get started")
@@ -323,8 +327,8 @@ class MixerWindow(QMainWindow):
         self.playback_row.add_widget(self.stop_button)
         layout.add_layout(self.playback_row)
 
-        self.set_mixer_content_visible(False)
         self.set_central_widget(central_widget)
+        self.set_mixer_content_visible(False)
 
         self.style_sheet = STYLE_PATH.read_text(encoding='utf-8')
 
@@ -492,6 +496,10 @@ class MixerWindow(QMainWindow):
             self.stop_button,
         ):
             widget.visible = visible
+
+        self.central_widget.adjust_size()
+        self.central_widget.layout().activate()
+        self.adjust_size()
 
 
     def stem_gain(self, key: str) -> float:
