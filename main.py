@@ -24,11 +24,16 @@ from PySide6.QtWidgets import (
     QStyle,
     QVBoxLayout,
     QWidget,
+    QSizePolicy,
+    QAbstractScrollArea,
+    QLayout
 )
 
 from __feature__ import snake_case, true_property
 
 from spectrum import SpectrumView, spectrum_db
+
+STYLE_PATH = Path(__file__).with_name('style.qss')
 
 class SeparationWorker(QObject):
     finished = Signal(dict)
@@ -161,9 +166,9 @@ class StemRow(QFrame):
 class MixerWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.title = "Stem Mixer"
-        self.minimum_size = QSize(800, 600)
-        self.resize(960, 860)
+        self.window_title = "Stem Mixer"
+        self.minimum_size = QSize(800, 0)
+        self.resize(900, 650)
         self.track_path: Path | None = None
         self.stem_paths: dict[str, str] = {}
         self.output_dir = Path(tempfile.mkdtemp(prefix="stem-mixer-"))
@@ -195,6 +200,7 @@ class MixerWindow(QMainWindow):
         self.page_layout = layout
         layout.content_margins = (36, 30, 36, 24)
         layout.spacing = 22
+        layout.size_constraint = QLayout.SizeConstraint.SetMinimumSize
 
         header = QHBoxLayout()
         title_block = QVBoxLayout()
@@ -233,8 +239,13 @@ class MixerWindow(QMainWindow):
         source_card = QFrame()
         source_card.object_name = "card"
         source_layout = QVBoxLayout(source_card)
-        source_layout.content_margins = (18, 14, 18, 14)
-        source_layout.spacing = 10
+        source_layout.content_margins = (22, 18, 22, 18)
+        source_layout.spacing = 14
+        source_card.size_policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        source_heading = QLabel("SOURCE TRACK")
+        source_heading.object_name = "sectionHeading"
+        source_layout.add_widget(source_heading)
 
         source_row = QHBoxLayout()
         source_row.spacing = 14
@@ -424,8 +435,6 @@ class MixerWindow(QMainWindow):
         layout.add_widget(self.footer)
         layout.add_stretch()
 
-        self.set_mixer_content_visible(False)
-
         # Wrap the whole page so nothing is clipped on shorter screens.
         self.page_scroll = QScrollArea()
         self.page_scroll.object_name = "pageScroll"
@@ -434,177 +443,10 @@ class MixerWindow(QMainWindow):
         self.page_scroll.set_widget(central_widget)
         self.set_central_widget(self.page_scroll)
 
-        self.style_sheet = """
-            QWidget#app {
-                background: #111419;
-                color: #eef0f4;
-                font-family: "Avenir Next", "Helvetica Neue", sans-serif;
-            }
-            QLabel#title {
-                color: #6c727b;
-                font-size: 26px;
-                font-weight: 800;
-                letter-spacing: 0.5px;
-            }
-            QLabel#subtitle, QLabel#mutedText, QLabel#footer {
-                color: #8d929c;
-                font-size: 13px;
-            }
-            QLabel#trackIcon {
-                background: #222833;
-                border: 1px solid #2d333d;
-                border-radius: 9px;
-                color: #72d6bd;
-                font-size: 20px;
-            }
-            QLabel#statusPill {
-                background: #16271f;
-                color: #72d6bd;
-                border: 1px solid #273a30;
-                border-radius: 13px;
-                padding: 5px 14px;
-                font-size: 12px;
-                font-weight: 700;
-            }
-            QFrame#card {
-                background: #191d24;
-                border: 1px solid #292e37;
-                border-radius: 12px;
-            }
-            QLabel#sectionHeading {
-                color: #9da3ad;
-                font-size: 11px;
-                font-weight: 700;
-                letter-spacing: 1.4px;
-            }
-            QLabel#trackLabel {
-                color: #f2f4f7;
-                font-size: 15px;
-                font-weight: 700;
-            }
-            QFrame#stemRow {
-                background: #20252d;
-                border-radius: 8px;
-            }
-            QScrollArea#pageScroll, QScrollArea#pageScroll > QWidget > QWidget {
-                background: #111419;
-                border: none;
-            }
-            QProgressBar#separationProgress {
-                background: #282e37;
-                border: none;
-                border-radius: 3px;
-            }
-            QProgressBar#separationProgress::chunk {
-                background: #72d6bd;
-                border-radius: 3px;
-            }
-            QLabel#stemName {
-                color: #eef0f4;
-                font-size: 15px;
-                font-weight: 700;
-            }
-            QLabel#volumeLabel {
-                color: #eef0f4;
-                font-size: 14px;
-            }
-            QSlider::groove:horizontal {
-                height: 5px;
-                background: #3a404a;
-                border-radius: 2px;
-            }
-            QSlider::sub-page:horizontal {
-                background: #72d6bd;
-                border-radius: 2px;
-            }
-            QSlider::handle:horizontal {
-                width: 14px;
-                margin: -5px 0;
-                background: #f4f6f7;
-                border: 2px solid #72d6bd;
-                border-radius: 7px;
-            }
-            QPushButton {
-                background: #282e37;
-                color: #eef0f4;
-                border: 1px solid #383f4a;
-                padding: 9px 14px;
-                border-radius: 7px;
-                font-size: 12px;
-                font-weight: 700;
-            }
-            QPushButton:hover {
-                background: #333a45;
-            }
-            QPushButton#primaryButton {
-                background: #72d6bd;
-                color: #101714;
-                border: none;
-            }
-            QPushButton#primaryButton:hover {
-                background: #8be2cc;
-            }
-            QPushButton#secondaryButton {
-                background: #282e37;
-                color: #d7dbe2;
-                border: 1px solid #383f4a;
-            }
-            QPushButton#secondaryButton:hover {
-                background: #333a45;
-            }
-            QPushButton:checked {
-                background: #583b40;
-                color: #ffb7b0;
-                border: 1px solid #80545a;
-            }
-            QPushButton#stemButton, QPushButton#soloButton {
-                background: #222833;
-                color: #aab0ba;
-                border: 1px solid #343b45;
-                padding: 0;
-                font-size: 13px;
-            }
-            QPushButton#stemButton:hover, QPushButton#soloButton:hover {
-                background: #2b323c;
-            }
-            QPushButton#stemButton:checked {
-                background: #eef0f4;
-                color: #101418;
-                border: 1px solid #eef0f4;
-            }
-            QPushButton#soloButton:checked {
-                background: #72d6bd;
-                color: #101714;
-                border: 1px solid #72d6bd;
-            }
-            QPushButton#playButton {
-                background: #72d6bd;
-                border: none;
-                border-radius: 24px;
-            }
-            QPushButton#playButton:hover {
-                background: #8be2cc;
-            }
-            QPushButton#playButton:disabled {
-                background: #2b3a36;
-            }
-            QPushButton#linkButton {
-                background: transparent;
-                color: #9da3ad;
-                border: none;
-                padding: 4px 6px;
-                font-weight: 600;
-            }
-            QPushButton#linkButton:hover {
-                color: #d7dbe2;
-                background: transparent;
-            }
-            QSlider#masterSlider::groove:horizontal {
-                height: 4px;
-            }
-            """
+        self.style_sheet = STYLE_PATH.read_text(encoding='utf-8')
+        self.set_mixer_content_visible(False)
 
-    
+
     def choose_track(self) -> None:
         file_path, _ = QFileDialog.get_open_file_name(
             self,
@@ -823,6 +665,8 @@ class MixerWindow(QMainWindow):
             self.master_slider,
         ):
             widget.visible = visible
+
+        self.fit_to_content()
 
 
     def any_soloed(self) -> bool:
@@ -1078,6 +922,20 @@ class MixerWindow(QMainWindow):
         self.position_slider.set_value(0)
         self.vis_timer.stop()
         self.spectrum.clear()
+
+    def fit_to_content(self) -> None:
+        self.ensure_polished()                  
+        page = self.central_widget
+        page.layout().activate()
+        hint = page.size_hint
+
+        status_height = self.status_bar().size_hint.height()
+        available = self.screen().available_geometry
+        title_bar = self.frame_geometry.height() - self.geometry.height()
+
+        width = max(self.width, hint.width())
+        height = min(hint.height() + status_height, available.height() - title_bar)
+        self.resize(width, height)
 
 
 def main() -> int:
