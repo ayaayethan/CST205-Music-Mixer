@@ -1,3 +1,5 @@
+import hashlib
+import os
 import shutil
 import sys
 import tempfile
@@ -35,6 +37,63 @@ from spectrum import SpectrumView, spectrum_db
 
 STYLE_PATH = Path(__file__).with_name('style.qss')
 
+# The six-source model includes guitar and piano in addition to vocals, drums,
+# bass, and other.
+MODEL_NAME = "htdemucs_6s"
+STEM_KEYS = ("vocals", "drums", "bass", "guitar", "piano", "other")
+
+# Separated stems are cached here so re-opening a song we've already processed
+# is instant instead of running Demucs again.
+CACHE_ROOT = Path.home() / ".cache" / "stem-mixer"
+
+
+def select_device() -> str:
+    """Prefer Apple-Silicon (MPS) or CUDA acceleration, falling back to CPU."""
+    import torch
+
+    if torch.cuda.is_available():
+        return "cuda"
+    mps = getattr(torch.backends, "mps", None)
+    if mps is not None and mps.is_available():
+        return "mps"
+    return "cpu"
+
+
+# Loading the model is expensive, so build the Separator once and reuse it for
+# every song in the session instead of reloading on each run.
+_separator = None
+
+
+def get_separator():
+    global _separator
+    if _separator is None:
+        from demucs.api import Separator
+
+        device = select_device()
+        kwargs = dict(
+            model=MODEL_NAME,
+            device=device,
+            shifts=0,          # no shift-averaging: a single pass is far faster
+            overlap=0.1,       # less redundant compute between chunks
+        )
+        # Multi-threaded inference only helps (and is only allowed) on CPU.
+        if device == "cpu":
+            kwargs["jobs"] = min(4, max(1, (os.cpu_count() or 2)))
+        _separator = Separator(**kwargs)
+    return _separator
+
+
+def cache_dir_for(source_path: Path) -> Path:
+    """A stable per-song cache folder keyed on the file's path, size and mtime."""
+    try:
+        stat = source_path.stat()
+        signature = f"{MODEL_NAME}:{source_path.resolve()}:{stat.st_size}:{int(stat.st_mtime)}"
+    except OSError:
+        signature = f"{MODEL_NAME}:{source_path.resolve()}"
+    digest = hashlib.sha1(signature.encode("utf-8")).hexdigest()[:16]
+    return CACHE_ROOT / f"{source_path.stem}-{digest}"
+
+
 class SeparationWorker(QObject):
     finished = Signal(dict)
     failed = Signal(str)
@@ -47,22 +106,29 @@ class SeparationWorker(QObject):
     @Slot()
     def run(self) -> None:
         try:
-            from demucs.api import Separator
+            cache_dir = cache_dir_for(self.source_path)
+            cached = {
+                key: str(cache_dir / f"{key}.wav")
+                for key in STEM_KEYS
+                if (cache_dir / f"{key}.wav").exists()
+            }
+            # Reuse cached stems only if the full set is present.
+            if len(cached) == len(STEM_KEYS):
+                self.finished.emit(cached)
+                return
+
             from demucs.audio import save_audio
 
-            # The six-source model includes guitar and piano in addition to
-            # vocals, drums, bass, and other.
-            separator = Separator(model="htdemucs_6s")
+            separator = get_separator()
             _, separated = separator.separate_audio_file(str(self.source_path))
-            model_dir = self.output_dir / self.source_path.stem
-            model_dir.mkdir(parents=True, exist_ok=True)
+            cache_dir.mkdir(parents=True, exist_ok=True)
 
             stem_paths: dict[str, str] = {}
             # Demucs returns a mapping from source names to tensors.  Source
             # names belong to the loaded model; Separator itself has no
             # ``sources`` attribute in the current API.
             for source, audio in separated.items():
-                destination = model_dir / f"{source}.wav"
+                destination = cache_dir / f"{source}.wav"
                 save_audio(audio, str(destination), samplerate=separator.samplerate)
                 stem_paths[source] = str(destination)
             self.finished.emit(stem_paths)
