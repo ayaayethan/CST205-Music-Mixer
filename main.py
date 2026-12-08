@@ -1,4 +1,5 @@
 import faulthandler
+import faulthandler
 import hashlib
 import os
 import shutil
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QProgressBar,
@@ -35,6 +37,7 @@ from PySide6.QtWidgets import (
 from __feature__ import snake_case, true_property
 
 from itunes import DecodeError, ItunesClient, decode_to_wav
+from itunes import DecodeError, ItunesClient, decode_to_wav
 from spectrum import SpectrumView, spectrum_db
 
 STYLE_PATH = Path(__file__).with_name('style.qss')
@@ -47,6 +50,81 @@ STEM_KEYS = ("vocals", "drums", "bass", "guitar", "piano", "other")
 # Separated stems are cached here so re-opening a song we've already processed
 # is instant instead of running Demucs again.
 CACHE_ROOT = Path.home() / ".cache" / "stem-mixer"
+ITUNES_CACHE = CACHE_ROOT / "itunes"
+
+SUPPORTED_SUFFIXES = {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".aac", ".aiff", ".aif"}
+# Separation time grows with length; past this the wait gets unreasonable.
+MAX_DURATION_SECONDS = 15 * 60
+SEEK_STEP_MS = 5000
+VOLUME_STEP = 5
+# Keyboard letter that selects each stem.
+STEM_HOTKEYS = {
+    Qt.Key.Key_V: "vocals",
+    Qt.Key.Key_D: "drums",
+    Qt.Key.Key_B: "bass",
+    Qt.Key.Key_G: "guitar",
+    Qt.Key.Key_P: "piano",
+    Qt.Key.Key_O: "other",
+}
+KEY_HINT = (
+    "Keys: V D B G P O select a stem \u00b7 \u2190/\u2192 volume (or seek "
+    "5s with no stem) \u00b7 S solo \u00b7 M mute \u00b7 R repeat \u00b7 "
+    "Space play \u00b7 Esc deselect"
+)
+
+
+def probe_audio(path: Path) -> str | None:
+    """Return a friendly reason the file can't be mixed, or None if it looks OK.
+
+    Formats libsndfile reads (wav/flac/ogg/mp3/aiff) are checked fully here.
+    Others (m4a/aac) are decoded in the worker thread, so only basic checks
+    happen up front and decode errors are reported when separation runs.
+    """
+    if not path.is_file():
+        return "The file no longer exists."
+    if path.stat().st_size == 0:
+        return "The file is empty."
+    try:
+        info = sf.info(str(path))
+    except Exception:
+        if path.suffix.lower() in SUPPORTED_SUFFIXES:
+            return None  # let the Qt decoder try it in the worker
+        return (
+            f"\"{path.suffix or path.name}\" isn't a supported audio format. "
+            "Try WAV, MP3, FLAC, M4A or OGG."
+        )
+    if info.frames <= 0 or info.samplerate <= 0:
+        return "The file doesn't contain any audio."
+    if info.frames / info.samplerate > MAX_DURATION_SECONDS:
+        minutes = int(info.frames / info.samplerate // 60)
+        return (
+            f"This track is {minutes} minutes long. Tracks over "
+            f"{MAX_DURATION_SECONDS // 60} minutes take too long to separate."
+        )
+    return None
+
+
+def ensure_readable(source_path: Path, cache_dir: Path) -> Path:
+    """Return a path Demucs can load, decoding via Qt when soundfile can't read it.
+
+    Demucs falls back to an ffmpeg binary for formats like m4a; decoding with
+    Qt's bundled FFmpeg backend avoids needing ffmpeg installed.
+    """
+    try:
+        sf.info(str(source_path))
+        return source_path
+    except Exception:
+        pass
+    decoded = cache_dir / "source.wav"
+    if decoded.exists():
+        return decoded
+    try:
+        return decode_to_wav(source_path, decoded)
+    except DecodeError as exc:
+        raise DecodeError(
+            f"This file couldn't be decoded as audio ({exc}). "
+            "It may be damaged or DRM-protected."
+        ) from exc
 ITUNES_CACHE = CACHE_ROOT / "itunes"
 
 SUPPORTED_SUFFIXES = {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".aac", ".aiff", ".aif"}
@@ -201,6 +279,10 @@ class SeparationWorker(QObject):
 
             separator = get_separator()
             _, separated = separator.separate_audio_file(str(readable))
+            readable = ensure_readable(self.source_path, cache_dir)
+
+            separator = get_separator()
+            _, separated = separator.separate_audio_file(str(readable))
 
             stem_paths: dict[str, str] = {}
             # Demucs returns a mapping from source names to tensors.  Source
@@ -211,6 +293,8 @@ class SeparationWorker(QObject):
                 save_audio(audio, str(destination), samplerate=separator.samplerate)
                 stem_paths[source] = str(destination)
             self.finished.emit(stem_paths)
+        except DecodeError as exc:
+            self.failed.emit(str(exc))
         except DecodeError as exc:
             self.failed.emit(str(exc))
         except Exception as exc:
@@ -267,6 +351,7 @@ class StemRow(QFrame):
         name.object_name = "stemName"
         name.set_fixed_width(84)
         name.minimum_height = (26)
+        name.tool_tip = f"Press {stem_name[0]} to select {stem_name}"
         name.tool_tip = f"Press {stem_name[0]} to select {stem_name}"
 
         self.slider = VolumeSlider(Qt.Orientation.Horizontal)
@@ -463,6 +548,134 @@ class AlbumRow(QFrame):
 
     set_artwork = ResultRow.set_artwork
 
+    def set_selected(self, selected: bool) -> None:
+        # Drives the QFrame#stemRow[selected="true"] rule in style.qss.
+        self.set_property("selected", selected)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+
+class ResultRow(QFrame):
+    """One iTunes search result: artwork, title/artist, preview and mix buttons."""
+
+    def __init__(self, result: dict) -> None:
+        super().__init__()
+        self.result = result
+        self.object_name = "resultRow"
+        self.set_fixed_height(64)
+
+        layout = QHBoxLayout(self)
+        layout.content_margins = 10, 8, 12, 8
+        layout.spacing = 12
+
+        self.artwork = QLabel("\u266b")
+        self.artwork.object_name = "trackIcon"
+        self.artwork.set_fixed_size(QSize(44, 44))
+        self.artwork.alignment = Qt.AlignmentFlag.AlignCenter
+
+        text = QVBoxLayout()
+        text.spacing = 1
+        number = f"{result['trackNumber']}. " if result.get("trackNumber") else ""
+        title = QLabel(number + (result.get("trackName") or "Untitled"))
+        title.object_name = "resultTitle"
+        detail_parts = [result.get("artistName"), result.get("collectionName")]
+        detail = QLabel(" \u00b7 ".join(p for p in detail_parts if p))
+        detail.object_name = "mutedText"
+        for label in (title, detail):
+            label.minimum_width = 0
+            label.size_policy = QSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            )
+        text.add_widget(title)
+        text.add_widget(detail)
+
+        self.preview_button = QPushButton()
+        self.preview_button.object_name = "secondaryButton"
+        self.preview_button.fixed_size = QSize(40, 38)
+        self.preview_button.cursor = QCursor(Qt.CursorShape.PointingHandCursor)
+        self.preview_button.tool_tip = "Play 30-second preview"
+        self.preview_button.accessible_name = (
+            f"Preview {result.get('trackName') or 'track'}"
+        )
+        self.set_previewing(False)
+
+        self.mix_button = QPushButton("Mix this preview")
+        self.mix_button.object_name = "primaryButton"
+        self.mix_button.cursor = QCursor(Qt.CursorShape.PointingHandCursor)
+
+        layout.add_widget(self.artwork)
+        layout.add_layout(text, 1)
+        layout.add_widget(self.preview_button)
+        layout.add_widget(self.mix_button)
+
+    def set_previewing(self, playing: bool) -> None:
+        pixmap = (
+            QStyle.StandardPixmap.SP_MediaPause
+            if playing
+            else QStyle.StandardPixmap.SP_MediaPlay
+        )
+        self.preview_button.icon = self.style().standard_icon(pixmap)
+
+    def set_artwork(self, pixmap: QPixmap) -> None:
+        self.artwork.text = ""
+        self.artwork.pixmap = pixmap.scaled(
+            QSize(44, 44),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+
+
+class AlbumRow(QFrame):
+    """One iTunes album: artwork, name, artist/year/count and a Songs button."""
+
+    def __init__(self, album: dict) -> None:
+        super().__init__()
+        self.album = album
+        self.object_name = "resultRow"
+        self.set_fixed_height(64)
+
+        layout = QHBoxLayout(self)
+        layout.content_margins = 10, 8, 12, 8
+        layout.spacing = 12
+
+        self.artwork = QLabel("\u266b")
+        self.artwork.object_name = "trackIcon"
+        self.artwork.set_fixed_size(QSize(44, 44))
+        self.artwork.alignment = Qt.AlignmentFlag.AlignCenter
+
+        text = QVBoxLayout()
+        text.spacing = 1
+        title = QLabel(album.get("collectionName") or "Untitled album")
+        title.object_name = "resultTitle"
+        count = album.get("trackCount")
+        detail_parts = [
+            album.get("artistName"),
+            album.get("year"),
+            f"{count} songs" if count else None,
+        ]
+        detail = QLabel(" \u00b7 ".join(p for p in detail_parts if p))
+        detail.object_name = "mutedText"
+        for label in (title, detail):
+            label.minimum_width = 0
+            label.size_policy = QSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            )
+        text.add_widget(title)
+        text.add_widget(detail)
+
+        self.open_button = QPushButton("Songs \u203a")
+        self.open_button.object_name = "secondaryButton"
+        self.open_button.cursor = QCursor(Qt.CursorShape.PointingHandCursor)
+        self.open_button.accessible_name = (
+            f"Show songs on {album.get('collectionName') or 'album'}"
+        )
+
+        layout.add_widget(self.artwork)
+        layout.add_layout(text, 1)
+        layout.add_widget(self.open_button)
+
+    set_artwork = ResultRow.set_artwork
+
 
 class MixerWindow(QMainWindow):
     def __init__(self) -> None:
@@ -477,11 +690,39 @@ class MixerWindow(QMainWindow):
         self.worker: SeparationWorker | None = None
         self.stem_rows: dict[str, StemRow] = {}
         self.selected_stem: str | None = None
+        self.selected_stem: str | None = None
         self.mix_path: Path | None = None
 
         self.playback_players: dict[str, QMediaPlayer] = {}
         self.playback_outputs: dict[str, QAudioOutput] = {}
         self.playback_master: QMediaPlayer | None = None
+
+        # iTunes search + 30-second previews.
+        self.itunes = ItunesClient(self)
+        # These handlers are deliberately plain methods, not @Slot: PySide's
+        # by-name slot lookup under snake_case/true_property recursed forever
+        # on a network reply (stack-overflow crash), while plain callbacks
+        # are invoked directly.
+        self.itunes.results_ready.connect(self.show_search_results)
+        self.itunes.album_ready.connect(self.show_album_tracks)
+        self.itunes.search_failed.connect(self.search_failed)
+        self.itunes.artwork_ready.connect(self.apply_artwork)
+        self.itunes.downloaded.connect(self.preview_downloaded)
+        self.itunes.download_failed.connect(self.preview_download_failed)
+        self.result_rows: list[ResultRow] = []
+        self.album_rows: list[AlbumRow] = []
+        self.album_results: list[dict] = []
+        self.open_album_id: int | None = None
+        self.album_scroll_value = 0
+        self.open_album_info: dict = {}
+        self.previewing_row: ResultRow | None = None
+        self.pending_preview: dict | None = None
+        self.preview_player = QMediaPlayer(self)
+        self.preview_output = QAudioOutput(self)
+        self.preview_player.audio_output = self.preview_output
+        self.preview_player.playbackStateChanged.connect(self.update_preview_icons)
+        self.preview_player.errorOccurred.connect(self.preview_error)
+        self.last_search_term = ""
 
         # iTunes search + 30-second previews.
         self.itunes = ItunesClient(self)
@@ -560,6 +801,62 @@ class MixerWindow(QMainWindow):
         header.add_widget(self.back_button)
         header.add_widget(self.save_button)
         layout.add_layout(header)
+
+        search_card = QFrame()
+        search_card.object_name = "card"
+        self.search_card = search_card
+        search_card.size_policy = QSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        search_layout = QVBoxLayout(search_card)
+        search_layout.content_margins = (22, 18, 22, 18)
+        search_layout.spacing = 12
+
+        search_heading = QLabel("SEARCH ITUNES")
+        search_heading.object_name = "sectionHeading"
+        search_layout.add_widget(search_heading)
+
+        search_row = QHBoxLayout()
+        search_row.spacing = 10
+        self.search_input = QLineEdit()
+        self.search_input.object_name = "searchInput"
+        self.search_input.placeholder_text = "Search for a song or artist"
+        self.search_input.clear_button_enabled = True
+        self.search_input.returnPressed.connect(self.run_search)
+        self.search_button = QPushButton("Search")
+        self.search_button.object_name = "secondaryButton"
+        self.search_button.cursor = QCursor(Qt.CursorShape.PointingHandCursor)
+        self.search_button.clicked.connect(self.run_search)
+        search_row.add_widget(self.search_input, 1)
+        search_row.add_widget(self.search_button)
+        search_layout.add_layout(search_row)
+
+        self.search_status = QLabel(
+            "Play a 30-second preview, or mix it straight into stems."
+        )
+        self.search_status.object_name = "mutedText"
+        search_layout.add_widget(self.search_status)
+
+        # Results live in their own fixed-height scroll box so loading them
+        # (and their artwork) never resizes the window.
+        results_container = QWidget()
+        results_container.object_name = "resultsContainer"
+        self.results_layout = QVBoxLayout(results_container)
+        self.results_layout.content_margins = (0, 0, 6, 0)
+        self.results_layout.spacing = 6
+        self.results_layout.add_stretch()
+        self.results_scroll = QScrollArea()
+        self.results_scroll.object_name = "resultsScroll"
+        self.results_scroll.widget_resizable = True
+        self.results_scroll.frame_shape = QFrame.Shape.NoFrame
+        self.results_scroll.horizontal_scroll_bar_policy = (
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.results_scroll.set_fixed_height(340)
+        self.results_scroll.set_widget(results_container)
+        self.results_scroll.hide()
+        search_layout.add_widget(self.results_scroll)
+        layout.add_widget(search_card)
 
         search_card = QFrame()
         search_card.object_name = "card"
@@ -769,6 +1066,19 @@ class MixerWindow(QMainWindow):
         self.repeat_button.cursor = QCursor(Qt.CursorShape.PointingHandCursor)
         self.repeat_button.toggled.connect(self.repeat_toggled)
 
+        self.repeat_button = QPushButton()
+        self.repeat_button.object_name = "repeatButton"
+        self.repeat_button.checkable = True
+        self.repeat_button.icon = self.style().standard_icon(
+            QStyle.StandardPixmap.SP_BrowserReload
+        )
+        self.repeat_button.icon_size = QSize(18, 18)
+        self.repeat_button.fixed_size = QSize(44, 44)
+        self.repeat_button.accessible_name = "Repeat"
+        self.repeat_button.tool_tip = "Repeat the song (R)"
+        self.repeat_button.cursor = QCursor(Qt.CursorShape.PointingHandCursor)
+        self.repeat_button.toggled.connect(self.repeat_toggled)
+
         self.elapsed_label = QLabel("0:00")
         self.elapsed_label.object_name = "mutedText"
         self.elapsed_label.fixed_width = 42
@@ -821,6 +1131,7 @@ class MixerWindow(QMainWindow):
         self.playback_row.add_widget(self.play_button)
         self.playback_row.add_widget(self.stop_button)
         self.playback_row.add_widget(self.repeat_button)
+        self.playback_row.add_widget(self.repeat_button)
         self.playback_row.add_widget(self.elapsed_label)
         self.playback_row.add_widget(self.position_slider, 1)
         self.playback_row.add_widget(self.duration_label)
@@ -845,6 +1156,7 @@ class MixerWindow(QMainWindow):
         self.style_sheet = STYLE_PATH.read_text(encoding='utf-8')
         self.set_mixer_content_visible(False)
         self.install_shortcuts()
+        self.install_shortcuts()
 
 
     def choose_track(self) -> None:
@@ -857,6 +1169,16 @@ class MixerWindow(QMainWindow):
         if not file_path:
             return
 
+        problem = probe_audio(Path(file_path))
+        if problem:
+            QMessageBox.warning(self, "Can't use this file", problem)
+            return
+
+        self.load_track(Path(file_path), Path(file_path).name, str(file_path))
+
+    def load_track(self, path: Path, title: str, detail: str) -> None:
+        self.stop_preview()
+        self.track_path = path
         problem = probe_audio(Path(file_path))
         if problem:
             QMessageBox.warning(self, "Can't use this file", problem)
@@ -885,7 +1207,10 @@ class MixerWindow(QMainWindow):
         self.separation_progress.visible = False
         self.track_label.text = title
         self.track_detail.text = detail
+        self.track_label.text = title
+        self.track_detail.text = detail
         self.footer.text = "Separate the stems to start mixing."
+        self.status_bar().show_message(f"Selected {title}")
         self.status_bar().show_message(f"Selected {title}")
 
 
@@ -899,6 +1224,8 @@ class MixerWindow(QMainWindow):
         if self.worker_thread is not None:
             return
 
+        self.stop_preview()
+        self.set_search_enabled(False)
         self.stop_preview()
         self.set_search_enabled(False)
         self.separate_button.enabled = False
@@ -927,6 +1254,7 @@ class MixerWindow(QMainWindow):
         self.worker_thread = None
         self.worker = None
         self.set_search_enabled(True)
+        self.set_search_enabled(True)
 
 
     @Slot(dict)
@@ -942,6 +1270,7 @@ class MixerWindow(QMainWindow):
         if self.track_path and self.track_path.suffix:
             fmt = self.track_path.suffix.lstrip(".").upper()
         self.track_detail.text = f"{len(stem_paths)} stems · {fmt}"
+        self.footer.text = KEY_HINT
         self.footer.text = KEY_HINT
         self.status_bar().show_message("Stems ready")
         self.open_vis_files()
@@ -959,6 +1288,16 @@ class MixerWindow(QMainWindow):
         self.separate_button.visible = True
         self.track_detail.text = str(self.track_path)
         self.status_bar().show_message("Stem separation failed")
+        box = QMessageBox(self)
+        box.icon = QMessageBox.Icon.Critical
+        box.window_title = "Stem separation failed"
+        box.text = "This track couldn't be separated."
+        box.informative_text = (
+            "The file may be damaged, DRM-protected or in an unsupported "
+            "format. Try a different file."
+        )
+        box.detailed_text = message
+        box.exec()
         box = QMessageBox(self)
         box.icon = QMessageBox.Icon.Critical
         box.window_title = "Stem separation failed"
@@ -1071,10 +1410,12 @@ class MixerWindow(QMainWindow):
             self.play_button,
             self.stop_button,
             self.repeat_button,
+            self.repeat_button,
             self.volume_icon,
             self.master_slider,
         ):
             widget.visible = visible
+        self.search_card.visible = not visible
         self.search_card.visible = not visible
 
         self.fit_to_content()
@@ -1196,6 +1537,7 @@ class MixerWindow(QMainWindow):
                 player.durationChanged.connect(self.update_playback_duration)
                 player.playbackStateChanged.connect(self.update_play_icon)
                 player.mediaStatusChanged.connect(self.handle_media_status)
+                player.mediaStatusChanged.connect(self.handle_media_status)
 
         source = QUrl.from_local_file(path)
 
@@ -1207,6 +1549,8 @@ class MixerWindow(QMainWindow):
 
 
     def reset_to_upload(self) -> None:
+        self.select_stem(None)
+        self.stop_preview()
         self.select_stem(None)
         self.stop_preview()
         self.stop_playback_players()
@@ -1241,6 +1585,7 @@ class MixerWindow(QMainWindow):
     def set_playback_controls_enabled(self, enabled: bool) -> None:
         self.play_button.enabled = enabled
         self.stop_button.enabled = enabled
+        self.repeat_button.enabled = enabled
         self.repeat_button.enabled = enabled
         self.position_slider.enabled = enabled
         self.master_slider.enabled = enabled
@@ -1307,10 +1652,18 @@ class MixerWindow(QMainWindow):
         position = max(0, min(duration, self.position_slider.value + delta_ms))
         self.position_slider.value = position
         self.seek_mix(position)
+        self.elapsed_label.text = self.format_duration(position)
+
+    def seek_by(self, delta_ms: int) -> None:
+        duration = self.position_slider.maximum
+        position = max(0, min(duration, self.position_slider.value + delta_ms))
+        self.position_slider.value = position
+        self.seek_mix(position)
 
 
     def play_mix(self) -> None:
         if self.stem_paths:
+            self.stop_preview()
             self.stop_preview()
             position = self.position_slider.value
             duration = self.position_slider.maximum
@@ -1376,8 +1729,6 @@ class MixerWindow(QMainWindow):
         for key, action in bindings:
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.context = Qt.ShortcutContext.WindowShortcut
-            # Holding Space shouldn't rapidly toggle play/pause.
-            shortcut.auto_repeat = key != Qt.Key.Key_Space
             shortcut.activated.connect(
                 lambda action=action: self.run_transport_shortcut(action)
             )
@@ -1706,6 +2057,12 @@ class MixerWindow(QMainWindow):
 
 
 def main() -> int:
+    # If a native crash happens, record the Python line that triggered it.
+    try:
+        CACHE_ROOT.mkdir(parents=True, exist_ok=True)
+        faulthandler.enable(file=open(CACHE_ROOT / "crash.log", "a"))
+    except OSError:
+        faulthandler.enable()
     # If a native crash happens, record the Python line that triggered it.
     try:
         CACHE_ROOT.mkdir(parents=True, exist_ok=True)
