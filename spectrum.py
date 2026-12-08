@@ -67,10 +67,11 @@ def spectrum_db(chunk: np.ndarray, sample_rate: int, n_bands: int = 128) -> np.n
     freqs = np.fft.rfftfreq(len(chunk), 1.0 / sample_rate)
     edges = log_band_edges(n_bands)
     idx = np.clip(np.searchsorted(freqs, edges), 0, len(mag) - 1)
-    bands = np.empty(n_bands)
-    for i in range(n_bands):
-        a, b = idx[i], max(idx[i + 1], idx[i] + 1)
-        bands[i] = mag[a:b].mean()
+    # Vectorised per-band mean; every band covers at least one FFT bin.
+    starts = idx[:-1]
+    ends = np.maximum(idx[1:], starts + 1)
+    csum = np.concatenate(([0.0], np.cumsum(mag)))
+    bands = (csum[ends] - csum[starts]) / (ends - starts)
     return 20 * np.log10(bands + 1e-9)
 
 
