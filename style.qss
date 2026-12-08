@@ -165,3 +165,66 @@ QPushButton#linkButton:hover {
 QSlider#masterSlider::groove:horizontal {
     height: 4px;
 }
+QLineEdit#searchInput {
+    background: #20252d;
+    color: #eef0f4;
+    border: 1px solid #343b45;
+    border-radius: 7px;
+    padding: 9px 12px;
+    font-size: 14px;
+    selection-background-color: #72d6bd;
+    selection-color: #101714;
+}
+QLineEdit#searchInput:focus {
+    border: 1px solid #72d6bd;
+}
+QFrame#resultRow {
+    background: #20252d;
+    border-radius: 8px;
+}
+QLabel#resultTitle {
+    color: #f2f4f7;
+    font-size: 14px;
+    font-weight: 700;
+}
+QPushButton:disabled {
+    color: #6c727b;
+}
+QPushButton#primaryButton:disabled {
+    background: #2b3a36;
+    color: #6c727b;
+}
+QFrame#stemRow[selected="true"] {
+    background: #262d37;
+    border: 1px solid #72d6bd;
+}
+QPushButton#repeatButton {
+    background: #282e37;
+    border: 1px solid #383f4a;
+    padding: 0;
+}
+QPushButton#repeatButton:hover {
+    background: #333a45;
+}
+QPushButton#repeatButton:checked {
+    background: #1d3a32;
+    border: 1px solid #72d6bd;
+}
+QScrollArea#resultsScroll, QWidget#resultsContainer {
+    background: transparent;
+    border: none;
+}
+QScrollArea#resultsScroll QScrollBar:vertical {
+    background: transparent;
+    width: 8px;
+    margin: 0;
+}
+QScrollArea#resultsScroll QScrollBar::handle:vertical {
+    background: #343b45;
+    border-radius: 4px;
+    min-height: 30px;
+}
+QScrollArea#resultsScroll QScrollBar::add-line:vertical,
+QScrollArea#resultsScroll QScrollBar::sub-line:vertical {
+    height: 0;
+}
