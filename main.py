@@ -176,10 +176,6 @@ class MixerWindow(QMainWindow):
         self.worker: SeparationWorker | None = None
         self.stem_rows: dict[str, StemRow] = {}
         self.mix_path: Path | None = None
-        self.mix_timer = QTimer(self)
-        self.mix_timer.single_shot = True
-        self.mix_timer.interval = 120
-        self.mix_timer.timeout.connect(self.render_mix)
 
         self.playback_players: dict[str, QMediaPlayer] = {}
         self.playback_outputs: dict[str, QAudioOutput] = {}
@@ -327,9 +323,7 @@ class MixerWindow(QMainWindow):
             ("Other", "other", "#8bacee"),
         ):
             row = StemRow(stem_name, accent)
-            row.slider.valueChanged.connect(self.schedule_mix)
-            row.mute_button.toggled.connect(self.schedule_mix)
-            row.solo_button.toggled.connect(self.schedule_mix)
+            # Live playback volume only; the full mix file is rendered on save.
             row.slider.valueChanged.connect(self.update_playback_volumes)
             row.mute_button.toggled.connect(self.update_playback_volumes)
             row.solo_button.toggled.connect(self.update_playback_volumes)
@@ -533,7 +527,7 @@ class MixerWindow(QMainWindow):
         self.footer.text = "Mix updated · changes play instantly"
         self.status_bar().show_message("Stems ready")
         self.open_vis_files()
-        self.render_mix()
+        self.set_playback_controls_enabled(True)
 
 
     @Slot(str)
@@ -597,11 +591,6 @@ class MixerWindow(QMainWindow):
         self.status_bar().show_message(f"Saved {destination.name}")
 
 
-    def schedule_mix(self) -> None:
-        if self.stem_paths:
-            self.mix_timer.start()
-
-
     def render_mix(self) -> None:
         if not self.stem_paths:
             return
@@ -639,9 +628,6 @@ class MixerWindow(QMainWindow):
             mix = np.clip(mix, -1.0, 1.0)
             self.mix_path = self.output_dir / "current-mix.wav"
             sf.write(self.mix_path, mix, sample_rate)
-
-            self.set_playback_controls_enabled(True)
-            self.status_bar().show_message("Mix updated")
 
         except Exception as exc:
             self.status_bar().show_message(f"Could not update mix: {exc}")
@@ -699,7 +685,6 @@ class MixerWindow(QMainWindow):
             row.solo_button.checked = False
             row.slider.value = 100
             row.refresh_label()
-        self.schedule_mix()
         self.update_playback_volumes()
 
 
