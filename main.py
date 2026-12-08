@@ -7,7 +7,7 @@ import numpy as np
 import soundfile as sf
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtCore import QObject, QThread, QTimer, Signal, Slot, QUrl
-from PySide6.QtGui import QCursor, QWheelEvent
+from PySide6.QtGui import QCursor, QKeySequence, QShortcut, QWheelEvent, QMouseEvent
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication,
@@ -25,7 +25,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
     QSizePolicy,
-    QAbstractScrollArea,
     QLayout
 )
 
@@ -74,6 +73,31 @@ class VolumeSlider(QSlider):
     def wheel_event(self, event: QWheelEvent) -> None:
         # Let the enclosing scroll area handle wheel and trackpad scrolling.
         event.ignore()
+
+# Overriding QSlider to allow a skip to the new mouse click and drag location, default QSlider doesn't allow it as far as I can tell
+class SeekSlider(QSlider):
+    HANDLE_WIDTH = 18
+
+    def value_at(self, event: QMouseEvent) -> int:
+        return QStyle.slider_value_from_position(
+            self.minimum,
+            self.maximum,
+            round(event.position().x() - self.HANDLE_WIDTH / 2),
+            self.width - self.HANDLE_WIDTH,
+        )
+
+    def mouse_press_event(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.slider_down = True
+            self.slider_position = self.value_at(event)
+
+    def mouse_move_event(self, event: QMouseEvent) -> None:
+        if self.slider_down:
+            self.slider_position = self.value_at(event)
+
+    def mouse_release_event(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.slider_down:
+            self.slider_down = False
 
 
 class StemRow(QFrame):
@@ -375,12 +399,15 @@ class MixerWindow(QMainWindow):
         self.elapsed_label.object_name = "mutedText"
         self.elapsed_label.fixed_width = 42
 
-        self.position_slider = QSlider(Qt.Orientation.Horizontal)
+        self.position_slider = SeekSlider(Qt.Orientation.Horizontal)
         self.position_slider.object_name = "scrubber"
         self.position_slider.set_range(0, 0)
         self.position_slider.cursor = QCursor(Qt.CursorShape.PointingHandCursor)
         self.position_slider.accessible_name = "Mix playback position"
         self.position_slider.sliderMoved.connect(self.seek_mix)
+        self.position_slider.sliderReleased.connect(
+            lambda: self.seek_mix(self.position_slider.value)
+        )
 
         self.duration_label = QLabel("0:00")
         self.duration_label.object_name = "mutedText"
@@ -411,6 +438,19 @@ class MixerWindow(QMainWindow):
             }
         """
         self.master_slider.valueChanged.connect(self.update_playback_volumes)
+
+        # Keyboard shortcut handling
+        # Spacebar for play and pause, left/right arrows to skip back/forward five seconds
+        self.playback_shortcuts = []
+        for key, action in (
+            (Qt.Key.Key_Space, self.toggle_play),
+            (Qt.Key.Key_Left, lambda: self.skip(-5000)),
+            (Qt.Key.Key_Right, lambda: self.skip(5000)),
+        ):
+            shortcut = QShortcut(QKeySequence(key), self)
+            shortcut.activated.connect(action)
+            self.playback_shortcuts.append(shortcut)
+        self.playback_shortcuts[0].auto_repeat = False
 
         self.set_playback_controls_enabled(False)
 
@@ -815,6 +855,8 @@ class MixerWindow(QMainWindow):
         self.stop_button.enabled = enabled
         self.position_slider.enabled = enabled
         self.master_slider.enabled = enabled
+        for shortcut in self.playback_shortcuts:
+            shortcut.enabled = enabled
 
 
     def toggle_play(self) -> None:
@@ -851,6 +893,8 @@ class MixerWindow(QMainWindow):
 
     @Slot(int)
     def update_playback_position(self, position: int) -> None:
+        if self.position_slider.slider_down:
+            return
         self.position_slider.set_value(position)
         self.elapsed_label.text = self.format_duration(position)
 
@@ -863,6 +907,9 @@ class MixerWindow(QMainWindow):
 
     @Slot(int)
     def seek_mix(self, position: int) -> None:
+        position = max(0, min(position, self.position_slider.maximum))
+        self.position_slider.set_value(position)
+        self.elapsed_label.text = self.format_duration(position)
         for player in self.playback_players.values():
             player.position = position
 
@@ -921,6 +968,22 @@ class MixerWindow(QMainWindow):
         width = max(self.width, hint.width())
         height = min(hint.height() + status_height, available.height() - title_bar)
         self.resize(width, height)
+
+        if not self.visible or self.maximized or self.full_screen:
+            return
+
+        frame = self.frame_geometry
+        side_borders = frame.width() - self.geometry.width()
+        max_x = available.x() + available.width() - width - side_borders
+        max_y = available.y() + available.height() - height - title_bar
+        self.move(
+            max(available.x(), min(frame.x(), max_x)),
+            max(available.y(), min(frame.y(), max_y)),
+        )
+
+    # Handles arrow key left/right skips
+    def skip(self, offset: int) -> None:
+        self.seek_mix(self.position_slider.value + offset)
 
 
 def main() -> int:
