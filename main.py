@@ -485,16 +485,16 @@ class MixerWindow(QMainWindow):
 
         # iTunes search + 30-second previews.
         self.itunes = ItunesClient(self)
-        # These handlers are deliberately plain methods, not @Slot: PySide's
-        # by-name slot lookup under snake_case/true_property recursed forever
-        # on a network reply (stack-overflow crash), while plain callbacks
-        # are invoked directly.
-        self.itunes.results_ready.connect(self.show_search_results)
-        self.itunes.album_ready.connect(self.show_album_tracks)
-        self.itunes.search_failed.connect(self.search_failed)
-        self.itunes.artwork_ready.connect(self.apply_artwork)
-        self.itunes.downloaded.connect(self.preview_downloaded)
-        self.itunes.download_failed.connect(self.preview_download_failed)
+        # Connect through lambdas, never bound methods: PySide registers a
+        # connected bound method as a named dynamic slot on this window, and
+        # under snake_case/true_property that by-name lookup resolves to itself
+        # and recurses until the stack overflows (crash on opening an album).
+        self.itunes.results_ready.connect(lambda albums: self.show_search_results(albums))
+        self.itunes.album_ready.connect(lambda cid, tracks: self.show_album_tracks(cid, tracks))
+        self.itunes.search_failed.connect(lambda msg: self.search_failed(msg))
+        self.itunes.artwork_ready.connect(lambda url, pix: self.apply_artwork(url, pix))
+        self.itunes.downloaded.connect(lambda path: self.preview_downloaded(path))
+        self.itunes.download_failed.connect(lambda msg: self.preview_download_failed(msg))
         self.result_rows: list[ResultRow] = []
         self.album_rows: list[AlbumRow] = []
         self.album_results: list[dict] = []
