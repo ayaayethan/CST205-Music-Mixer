@@ -10,7 +10,7 @@ import numpy as np
 import soundfile as sf
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtCore import QObject, QThread, QTimer, Signal, Slot, QUrl
-from PySide6.QtGui import QCursor, QKeySequence, QShortcut, QWheelEvent, QMouseEvent
+from PySide6.QtGui import QCursor, QKeySequence, QMouseEvent, QPixmap, QShortcut, QWheelEvent
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication,
@@ -485,16 +485,16 @@ class MixerWindow(QMainWindow):
 
         # iTunes search + 30-second previews.
         self.itunes = ItunesClient(self)
-        # These handlers are deliberately plain methods, not @Slot: PySide's
-        # by-name slot lookup under snake_case/true_property recursed forever
-        # on a network reply (stack-overflow crash), while plain callbacks
-        # are invoked directly.
-        self.itunes.results_ready.connect(self.show_search_results)
-        self.itunes.album_ready.connect(self.show_album_tracks)
-        self.itunes.search_failed.connect(self.search_failed)
-        self.itunes.artwork_ready.connect(self.apply_artwork)
-        self.itunes.downloaded.connect(self.preview_downloaded)
-        self.itunes.download_failed.connect(self.preview_download_failed)
+        # Connect through lambdas, never bound methods: PySide registers a
+        # connected bound method as a named dynamic slot on this window, and
+        # under snake_case/true_property that by-name lookup resolves to itself
+        # and recurses until the stack overflows (crash on opening an album).
+        self.itunes.results_ready.connect(lambda albums: self.show_search_results(albums))
+        self.itunes.album_ready.connect(lambda cid, tracks: self.show_album_tracks(cid, tracks))
+        self.itunes.search_failed.connect(lambda msg: self.search_failed(msg))
+        self.itunes.artwork_ready.connect(lambda url, pix: self.apply_artwork(url, pix))
+        self.itunes.downloaded.connect(lambda path: self.preview_downloaded(path))
+        self.itunes.download_failed.connect(lambda msg: self.preview_download_failed(msg))
         self.result_rows: list[ResultRow] = []
         self.album_rows: list[AlbumRow] = []
         self.album_results: list[dict] = []
@@ -813,18 +813,8 @@ class MixerWindow(QMainWindow):
         """
         self.master_slider.valueChanged.connect(self.update_playback_volumes)
 
-        # Keyboard shortcut handling
-        # Spacebar for play and pause, left/right arrows to skip back/forward five seconds
-        self.playback_shortcuts = []
-        for key, action in (
-            (Qt.Key.Key_Space, self.toggle_play),
-            (Qt.Key.Key_Left, lambda: self.skip(-5000)),
-            (Qt.Key.Key_Right, lambda: self.skip(5000)),
-        ):
-            shortcut = QShortcut(QKeySequence(key), self)
-            shortcut.activated.connect(action)
-            self.playback_shortcuts.append(shortcut)
-        self.playback_shortcuts[0].auto_repeat = False
+        # Keyboard shortcuts (Space, arrows, stem keys...) are all set up in
+        # install_shortcuts(); registering a key twice makes Qt ignore both.
 
         self.set_playback_controls_enabled(False)
 
@@ -1254,8 +1244,7 @@ class MixerWindow(QMainWindow):
         self.repeat_button.enabled = enabled
         self.position_slider.enabled = enabled
         self.master_slider.enabled = enabled
-        for shortcut in self.playback_shortcuts:
-            shortcut.enabled = enabled
+        # Shortcuts check play_button.enabled in run_transport_shortcut().
 
 
     def toggle_play(self) -> None:
@@ -1387,6 +1376,8 @@ class MixerWindow(QMainWindow):
         for key, action in bindings:
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.context = Qt.ShortcutContext.WindowShortcut
+            # Holding Space shouldn't rapidly toggle play/pause.
+            shortcut.auto_repeat = key != Qt.Key.Key_Space
             shortcut.activated.connect(
                 lambda action=action: self.run_transport_shortcut(action)
             )
