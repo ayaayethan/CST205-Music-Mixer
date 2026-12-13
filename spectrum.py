@@ -31,12 +31,12 @@ from PySide6.QtWidgets import QWidget, QSizePolicy
 
 # Colours match the stem row dots in main.py so each curve is recognisable.
 STEMS = [
-    ("vocals", "Vocals", "#f0a36b"),
-    ("drums", "Drums", "#e7c56e"),
-    ("bass", "Bass", "#75c7a1"),
-    ("guitar", "Guitar", "#d28bea"),
-    ("piano", "Piano", "#e58aa8"),
-    ("other", "Other", "#8bacee"),
+    ("vocals", "Vocals", "#ff9347"),
+    ("drums", "Drums", "#ff726a"),
+    ("bass", "Bass", "#f143a2"),
+    ("guitar", "Guitar", "#c739c3"),
+    ("piano", "Piano", "#6c43c2"),
+    ("other", "Other", "#335dce"),
 ]
 
 VIS_BG = "#0e1217"
