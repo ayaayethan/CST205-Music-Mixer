@@ -9,8 +9,8 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtCore import QObject, QThread, QTimer, Signal, Slot, QUrl
-from PySide6.QtGui import QCursor, QKeySequence, QMouseEvent, QPixmap, QShortcut, QWheelEvent
+from PySide6.QtCore import QObject, QThread, QTimer, Signal, Slot, QUrl, QEvent
+from PySide6.QtGui import QCursor, QKeySequence, QMouseEvent, QPixmap, QShortcut, QWheelEvent, QColor, QPainter, QIcon
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication,
@@ -69,6 +69,14 @@ KEY_HINT = (
     "Space play \u00b7 Esc deselect"
 )
 
+# App uses a few built-in Qt icons, this function changes their color to match the app's style
+def tint_pixmap(pixmap: QPixmap, color: str) -> QPixmap:
+    tinted = QPixmap(pixmap)
+    painter = QPainter(tinted)
+    painter.set_composition_mode(QPainter.CompositionMode.CompositionMode_SourceIn)
+    painter.fill_rect(tinted.rect(), QColor(color))
+    painter.end()
+    return tinted
 
 def probe_audio(path: Path) -> str | None:
     """Return a friendly reason the file can't be mixed, or None if it looks OK.
@@ -216,7 +224,33 @@ class SeparationWorker(QObject):
         except Exception as exc:
             self.failed.emit(f"{type(exc).__name__}: {exc}")
 
+# Overriding QPushButton to allow for icon color changing
+class IconButton(QPushButton):
+    def __init__(self, symbol: QStyle.StandardPixmap, size: int) -> None:
+        super().__init__()
+        self.symbol = symbol
+        self.icon_size = QSize(size, size)
+        self.toggled.connect(lambda _: self.refresh_icon())
+        self.refresh_icon()
 
+    def set_symbol(self, symbol: QStyle.StandardPixmap) -> None:
+        self.symbol = symbol
+        self.refresh_icon()
+
+    def refresh_icon(self) -> None:
+        light_background = self.under_mouse() and not self.checked
+        color = "#161314" if light_background else "#ffffff"
+        pixmap = self.style().standard_icon(self.symbol).pixmap(self.icon_size)
+        icon = QIcon(tint_pixmap(pixmap, color))
+        icon.add_pixmap(tint_pixmap(pixmap, "#b9a3bc"), QIcon.Mode.Disabled)
+        self.icon = icon
+
+    def event(self, event: QEvent) -> bool:
+        handled = super().event(event)
+        if event.type() in (QEvent.Type.Enter, QEvent.Type.Leave):
+            self.refresh_icon()
+        return handled
+    
 class VolumeSlider(QSlider):
     def wheel_event(self, event: QWheelEvent) -> None:
         # Let the enclosing scroll area handle wheel and trackpad scrolling.
@@ -224,7 +258,7 @@ class VolumeSlider(QSlider):
 
 # Overriding QSlider to allow a skip to the new mouse click and drag location, default QSlider doesn't allow it as far as I can tell
 class SeekSlider(QSlider):
-    HANDLE_WIDTH = 18
+    HANDLE_WIDTH = 6
 
     def value_at(self, event: QMouseEvent) -> int:
         return QStyle.slider_value_from_position(
@@ -275,23 +309,19 @@ class StemRow(QFrame):
         self.slider.value = 100
         self.slider.accessible_name = f"{stem_name} volume"
         self.slider.minimum_size = QSize(180, 32)
-        # Fill the slider's active track with this stem's accent colour.
+        handle = QColor(accent).lighter(120).name()
         self.slider.style_sheet = f"""
-            QSlider {{ background: transparent; min-height: 22px; }}
+            QSlider {{ background: transparent; min-height: 24px; }}
             QSlider::groove:horizontal {{
-                height: 4px; border-radius: 2px; background: #343b45;
+                height: 10px; border: 2px solid #161314; background: #cbbdce;
             }}
             QSlider::sub-page:horizontal {{
-                height: 4px; border-radius: 2px; background: {accent};
-            }}
-            QSlider::add-page:horizontal {{
-                height: 4px; border-radius: 2px; background: #2a313a;
+                border: 2px solid #161314; background: {accent};
             }}
             QSlider::handle:horizontal {{
-                width: 14px; height: 14px; margin: -5px 0;
-                border-radius: 7px; background: #f2f4f7;
+                width: 2px; margin: -6px 0;
+                border: 2px solid #161314; background: {handle};
             }}
-            QSlider::handle:horizontal:hover {{ background: #ffffff; }}
         """
 
         self.volume_label = QLabel("100%")
@@ -305,14 +335,14 @@ class StemRow(QFrame):
         self.mute_button = QPushButton("M")
         self.mute_button.object_name = "stemButton"
         self.mute_button.checkable = True
-        self.mute_button.fixed_size = QSize(40, 38)
+        self.mute_button.set_fixed_size(QSize(40, 38))
         self.mute_button.cursor = QCursor(Qt.CursorShape.PointingHandCursor)
         self.mute_button.accessible_name = f"Mute {stem_name}"
 
         self.solo_button = QPushButton("S")
         self.solo_button.object_name = "soloButton"
         self.solo_button.checkable = True
-        self.solo_button.fixed_size = QSize(40, 38)
+        self.solo_button.set_fixed_size(QSize(40, 38))
         self.solo_button.cursor = QCursor(Qt.CursorShape.PointingHandCursor)
         self.solo_button.accessible_name = f"Solo {stem_name}"
 
@@ -376,9 +406,9 @@ class ResultRow(QFrame):
         text.add_widget(title)
         text.add_widget(detail)
 
-        self.preview_button = QPushButton()
+        self.preview_button = IconButton(QStyle.StandardPixmap.SP_MediaPlay, 18)
         self.preview_button.object_name = "secondaryButton"
-        self.preview_button.fixed_size = QSize(40, 38)
+        self.preview_button.set_fixed_size(QSize(40, 38))
         self.preview_button.cursor = QCursor(Qt.CursorShape.PointingHandCursor)
         self.preview_button.tool_tip = "Play 30-second preview"
         self.preview_button.accessible_name = (
@@ -401,10 +431,11 @@ class ResultRow(QFrame):
             if playing
             else QStyle.StandardPixmap.SP_MediaPlay
         )
-        self.preview_button.icon = self.style().standard_icon(pixmap)
+        self.preview_button.set_symbol(pixmap)
 
     def set_artwork(self, pixmap: QPixmap) -> None:
         self.artwork.text = ""
+        self.artwork.style_sheet = "border: none;"
         self.artwork.pixmap = pixmap.scaled(
             QSize(44, 44),
             Qt.AspectRatioMode.KeepAspectRatio,
@@ -467,7 +498,7 @@ class AlbumRow(QFrame):
 class MixerWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.window_title = "Stem Mixer"
+        self.window_title = "Stem Mixer Auto VI"
         self.minimum_size = QSize(800, 0)
         self.resize(900, 650)
         self.track_path: Path | None = None
@@ -530,7 +561,7 @@ class MixerWindow(QMainWindow):
         header = QHBoxLayout()
         title_block = QVBoxLayout()
         title_block.spacing = 2
-        title = QLabel("Stem Mixer")
+        title = QLabel("STEM MIXER")
         title.object_name = "title"
         subtitle = QLabel("Shape the balance of every layer.")
         subtitle.object_name = "subtitle"
@@ -654,13 +685,8 @@ class MixerWindow(QMainWindow):
         self.upload_button.cursor = QCursor(Qt.CursorShape.PointingHandCursor)
         self.upload_button.clicked.connect(self.choose_track)
 
-        self.status_pill = QLabel("\u25cf  Stems ready")
-        self.status_pill.object_name = "statusPill"
-        self.status_pill.hide()
-
         source_row.add_widget(self.track_icon)
         source_row.add_layout(track_text, 1)
-        source_row.add_widget(self.status_pill)
         source_row.add_widget(self.upload_button)
         source_layout.add_layout(source_row)
 
@@ -700,12 +726,12 @@ class MixerWindow(QMainWindow):
         stems_layout.spacing = 8
 
         for stem_name, key, accent in (
-            ("Vocals", "vocals", "#f0a36b"),
-            ("Drums", "drums", "#e7c56e"),
-            ("Bass", "bass", "#75c7a1"),
-            ("Guitar", "guitar", "#d28bea"),
-            ("Piano", "piano", "#e58aa8"),
-            ("Other", "other", "#8bacee"),
+            ("Vocals", "vocals", "#ff9347"),
+            ("Drums", "drums", "#ff726a"),
+            ("Bass", "bass", "#f143a2"),
+            ("Guitar", "guitar", "#c739c3"),
+            ("Piano", "piano", "#6c43c2"),
+            ("Other", "other", "#335dce"),
         ):
             row = StemRow(stem_name, accent)
             # Live playback volume only; the full mix file is rendered on save.
@@ -732,38 +758,26 @@ class MixerWindow(QMainWindow):
         self.playback_row = QHBoxLayout()
         self.playback_row.spacing = 12
 
-        self.play_button = QPushButton()
+        self.play_button = IconButton(QStyle.StandardPixmap.SP_MediaPlay, 22)
         self.play_button.object_name = "playButton"
-        self.play_button.icon = self.style().standard_icon(
-            QStyle.StandardPixmap.SP_MediaPlay
-        )
-        self.play_button.icon_size = QSize(22, 22)
-        self.play_button.fixed_size = QSize(48, 48)
+        self.play_button.set_fixed_size(QSize(48, 48))
         self.play_button.accessible_name = "Play mix"
         self.play_button.tool_tip = "Play / pause mix"
         self.play_button.cursor = QCursor(Qt.CursorShape.PointingHandCursor)
         self.play_button.clicked.connect(self.toggle_play)
 
-        self.stop_button = QPushButton()
+        self.stop_button = IconButton(QStyle.StandardPixmap.SP_MediaStop, 18)
         self.stop_button.object_name = "secondaryButton"
-        self.stop_button.icon = self.style().standard_icon(
-            QStyle.StandardPixmap.SP_MediaStop
-        )
-        self.stop_button.icon_size = QSize(18, 18)
-        self.stop_button.fixed_size = QSize(44, 44)
+        self.stop_button.set_fixed_size(QSize(44, 44))
         self.stop_button.accessible_name = "Stop mix"
         self.stop_button.tool_tip = "Stop mix"
         self.stop_button.cursor = QCursor(Qt.CursorShape.PointingHandCursor)
         self.stop_button.clicked.connect(self.stop_mix)
 
-        self.repeat_button = QPushButton()
+        self.repeat_button = IconButton(QStyle.StandardPixmap.SP_BrowserReload, 18)
         self.repeat_button.object_name = "repeatButton"
         self.repeat_button.checkable = True
-        self.repeat_button.icon = self.style().standard_icon(
-            QStyle.StandardPixmap.SP_BrowserReload
-        )
-        self.repeat_button.icon_size = QSize(18, 18)
-        self.repeat_button.fixed_size = QSize(44, 44)
+        self.repeat_button.set_fixed_size(QSize(44, 44))
         self.repeat_button.accessible_name = "Repeat"
         self.repeat_button.tool_tip = "Repeat the song (R)"
         self.repeat_button.cursor = QCursor(Qt.CursorShape.PointingHandCursor)
@@ -788,9 +802,12 @@ class MixerWindow(QMainWindow):
         self.duration_label.fixed_width = 42
 
         self.volume_icon = QLabel()
-        self.volume_icon.pixmap = self.style().standard_icon(
-            QStyle.StandardPixmap.SP_MediaVolume
-        ).pixmap(QSize(18, 18))
+        self.volume_icon.pixmap = tint_pixmap(
+            self.style().standard_icon(
+                QStyle.StandardPixmap.SP_MediaVolume
+            ).pixmap(QSize(18, 18)),
+            "#fef9ff",
+        )
 
         self.master_slider = VolumeSlider(Qt.Orientation.Horizontal)
         self.master_slider.object_name = "masterSlider"
@@ -799,18 +816,6 @@ class MixerWindow(QMainWindow):
         self.master_slider.fixed_width = 120
         self.master_slider.cursor = QCursor(Qt.CursorShape.PointingHandCursor)
         self.master_slider.accessible_name = "Master volume"
-        self.master_slider.style_sheet = """
-            QSlider::groove:horizontal {
-                height: 4px; border-radius: 2px; background: #343b45;
-            }
-            QSlider::sub-page:horizontal {
-                height: 4px; border-radius: 2px; background: #9aa4ae;
-            }
-            QSlider::handle:horizontal {
-                width: 13px; height: 13px; margin: -5px 0;
-                border-radius: 6px; background: #f2f4f7;
-            }
-        """
         self.master_slider.valueChanged.connect(self.update_playback_volumes)
 
         # Keyboard shortcuts (Space, arrows, stem keys...) are all set up in
@@ -879,7 +884,6 @@ class MixerWindow(QMainWindow):
         self.back_button.visible = True
         self.upload_button.visible = True
         self.upload_button.enabled = True
-        self.status_pill.visible = False
         self.separate_button.visible = True
         self.separate_button.enabled = True
         self.separation_progress.visible = False
@@ -937,7 +941,6 @@ class MixerWindow(QMainWindow):
         self.separate_button.visible = False
         self.upload_button.visible = False
         self.upload_button.enabled = True
-        self.status_pill.visible = True
         fmt = "WAV"
         if self.track_path and self.track_path.suffix:
             fmt = self.track_path.suffix.lstrip(".").upper()
@@ -946,6 +949,7 @@ class MixerWindow(QMainWindow):
         self.status_bar().show_message("Stems ready")
         self.open_vis_files()
         self.set_playback_controls_enabled(True)
+        self.center_on_screen()
 
 
     @Slot(str)
@@ -954,7 +958,6 @@ class MixerWindow(QMainWindow):
         self.set_mixer_content_visible(False)
         self.upload_button.visible = True
         self.upload_button.enabled = True
-        self.status_pill.visible = False
         self.separate_button.enabled = True
         self.separate_button.visible = True
         self.track_detail.text = str(self.track_path)
@@ -1224,7 +1227,6 @@ class MixerWindow(QMainWindow):
         self.set_playback_controls_enabled(False)
         self.back_button.visible = False
         self.separate_button.visible = False
-        self.status_pill.visible = False
         self.upload_button.visible = True
         self.upload_button.enabled = True
         self.footer.text = "Upload a track to get started"
@@ -1271,7 +1273,7 @@ class MixerWindow(QMainWindow):
             if playing
             else QStyle.StandardPixmap.SP_MediaPlay
         )
-        self.play_button.icon = self.style().standard_icon(pixmap)
+        self.play_button.set_symbol(pixmap)
 
         if playing and self.vis_files:
             self.vis_timer.start()
@@ -1699,6 +1701,14 @@ class MixerWindow(QMainWindow):
             max(available.x(), min(frame.x(), max_x)),
             max(available.y(), min(frame.y(), max_y)),
         )
+
+    # forces window to center of screen after demucs job finishes instead of using taskbar/dock as a ref
+    def center_on_screen(self) -> None:
+        if not self.visible or self.maximized or self.full_screen:
+            return
+        frame = self.frame_geometry
+        frame.move_center(self.screen().available_geometry.center())
+        self.move(frame.top_left())
 
     # Handles arrow key left/right skips
     def skip(self, offset: int) -> None:
