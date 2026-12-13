@@ -10,6 +10,8 @@ Fall 2026
 
 [GitHub Link](https://github.com/ayaayethan/CST205-Music-Mixer)
 
+[Design Document Link](https://docs.google.com/document/d/1yirRUquBrpsxls4E55LNZXLhYKkFa1HYr5Jlg-wBr2Y/edit?usp=sharing)
+
 ## Run
 
 Using the existing CST205 environment from this repository directory:
