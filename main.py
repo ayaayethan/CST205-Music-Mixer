@@ -1,3 +1,10 @@
+# CST205 Project
+# Stem Mixer
+# App that lets users upload an audio track and mix the levels of vocals, drums, bass, etc and save that mix.
+# Also allows users to pull an audio preview from the iTunes API by searching albums.
+# Ethan Ayaay, Daniel Everman, Rishabh Patel
+# Fall 2026
+
 import faulthandler
 import hashlib
 import os

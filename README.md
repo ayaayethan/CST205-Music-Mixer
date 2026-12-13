@@ -4,6 +4,14 @@ A PySide6 desktop stem mixer powered by Demucs. Upload an audio track, extract
 vocals, drums, bass, guitar, piano, and other stems, then adjust each stem's
 volume or mute state and play the resulting mix.
 
+By Ethan Ayaay, Daniel Everman, and Rishabh Patel
+
+Fall 2026
+
+[GitHub Link](https://github.com/ayaayethan/CST205-Music-Mixer)
+
+[Design Document Link](https://docs.google.com/document/d/1yirRUquBrpsxls4E55LNZXLhYKkFa1HYr5Jlg-wBr2Y/edit?usp=sharing)
+
 ## Run
 
 Using the existing CST205 environment from this repository directory:
